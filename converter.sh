@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 
-# Цвета для терминала
 CYAN='\033[0;36m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
@@ -8,12 +7,13 @@ RED='\033[0;31m'
 NC='\033[0m'
 
 show_help() {
-    echo "Usage: converter <input_file> [-o <output_file>]"
+    echo "Usage: converter <input_file> [-o <output_file>] [-b <audio_bitrate>] [-v <video_bitrate>]"
     echo ""
     echo "Bidirectional CLI wrapper around FFmpeg to convert MP3/MP4 <-> WMA/WMV."
-    echo "Supports portable ./ffmpeg next to the script, system PATH, or auto-install."
-    echo "  -o <file>   Optional output file path."
-    echo "  -h, --help  Show this help message."
+    echo "  -o <file>     Optional output file path."
+    echo "  -b <bitrate>  Optional audio bitrate (e.g., 320k, 128k, or 256). Defaults to auto (192k)."
+    echo "  -v <bitrate>  Optional video bitrate (e.g., 2M, 1500k). Defaults to auto quality."
+    echo "  -h, --help    Show this help message."
 }
 
 if [[ "$1" == "-h" || "$1" == "--help" || -z "$1" ]]; then
@@ -21,7 +21,7 @@ if [[ "$1" == "-h" || "$1" == "--help" || -z "$1" ]]; then
     exit 0
 fi
 
-# 1. Ищем FFmpeg: сначала рядом со скриптом (portable-режим), затем в системе
+# 1. Ищем FFmpeg
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ -x "$SCRIPT_DIR/ffmpeg" ]]; then
     FFMPEG_BIN="$SCRIPT_DIR/ffmpeg"
@@ -44,7 +44,7 @@ else
         elif command -v pkg &> /dev/null; then
             sudo pkg install -y ffmpeg
         else
-            echo -e "${RED}Error: Supported package manager not found! Please install FFmpeg manually or place 'ffmpeg' binary next to this script.${NC}" >&2
+            echo -e "${RED}Error: Supported package manager not found! Install FFmpeg manually or place 'ffmpeg' next to this script.${NC}" >&2
             exit 1
         fi
 
@@ -65,17 +65,20 @@ INPUT_FILE="$1"
 shift
 
 OUTPUT_FILE=""
+AUDIO_BITRATE=""
+VIDEO_BITRATE=""
 
-# Разбираем флаг -o
-while getopts ":o:" opt; do
+# Разбираем флаги -o, -b, -v
+while getopts ":o:b:v:" opt; do
     case $opt in
         o) OUTPUT_FILE="$OPTARG" ;;
+        b) AUDIO_BITRATE="$OPTARG" ;;
+        v) VIDEO_BITRATE="$OPTARG" ;;
         \?) echo -e "${RED}Invalid option: -$OPTARG${NC}" >&2; exit 1 ;;
         :) echo -e "${RED}Option -$OPTARG requires an argument.${NC}" >&2; exit 1 ;;
     esac
 done
 
-# 2. Проверяем входной файл
 if [[ ! -f "$INPUT_FILE" ]]; then
     echo -e "${RED}Error: File '$INPUT_FILE' not found!${NC}" >&2
     exit 1
@@ -85,7 +88,6 @@ BASENAME="${INPUT_FILE%.*}"
 EXT="${INPUT_FILE##*.}"
 EXT_LOWER=$(echo "$EXT" | tr '[:upper:]' '[:lower:]')
 
-# 3. Определяем выходной файл, если -o не указан
 if [[ -z "$OUTPUT_FILE" ]]; then
     case "$EXT_LOWER" in
         mp3) OUTPUT_FILE="${BASENAME}.wma" ;;
@@ -99,23 +101,46 @@ if [[ -z "$OUTPUT_FILE" ]]; then
     esac
 fi
 
-# 4. Запускаем двустороннюю конвертацию
+# Настраиваем битрейты
+if [[ -z "$AUDIO_BITRATE" ]]; then
+    FINAL_AUDIO_BITRATE="192k"
+    AUDIO_INFO="auto (192k)"
+else
+    [[ "$AUDIO_BITRATE" =~ ^[0-9]+$ ]] && FINAL_AUDIO_BITRATE="${AUDIO_BITRATE}k" || FINAL_AUDIO_BITRATE="$AUDIO_BITRATE"
+    AUDIO_INFO="$FINAL_AUDIO_BITRATE"
+fi
+
+if [[ -n "$VIDEO_BITRATE" ]]; then
+    [[ "$VIDEO_BITRATE" =~ ^[0-9]+$ ]] && FINAL_VIDEO_BITRATE="${VIDEO_BITRATE}k" || FINAL_VIDEO_BITRATE="$VIDEO_BITRATE"
+fi
+
+# Запускаем конвертацию
 case "$EXT_LOWER" in
     mp3)
-        echo -e "${CYAN}Converting audio: $(basename "$INPUT_FILE") -> $OUTPUT_FILE${NC}"
-        "$FFMPEG_BIN" -y -i "$INPUT_FILE" -c:a wmav2 -b:a 192k "$OUTPUT_FILE" -loglevel error
+        echo -e "${CYAN}Converting audio: $(basename "$INPUT_FILE") -> $OUTPUT_FILE [Audio: $AUDIO_INFO]${NC}"
+        "$FFMPEG_BIN" -y -i "$INPUT_FILE" -c:a wmav2 -b:a "$FINAL_AUDIO_BITRATE" "$OUTPUT_FILE" -loglevel error
         ;;
     wma)
-        echo -e "${CYAN}Converting audio: $(basename "$INPUT_FILE") -> $OUTPUT_FILE${NC}"
-        "$FFMPEG_BIN" -y -i "$INPUT_FILE" -c:a libmp3lame -b:a 192k "$OUTPUT_FILE" -loglevel error
+        echo -e "${CYAN}Converting audio: $(basename "$INPUT_FILE") -> $OUTPUT_FILE [Audio: $AUDIO_INFO]${NC}"
+        "$FFMPEG_BIN" -y -i "$INPUT_FILE" -c:a libmp3lame -b:a "$FINAL_AUDIO_BITRATE" "$OUTPUT_FILE" -loglevel error
         ;;
     mp4)
-        echo -e "${GREEN}Converting video: $(basename "$INPUT_FILE") -> $OUTPUT_FILE${NC}"
-        "$FFMPEG_BIN" -y -i "$INPUT_FILE" -c:v wmv2 -q:v 4 -c:a wmav2 -b:a 192k "$OUTPUT_FILE" -loglevel error
+        if [[ -n "$FINAL_VIDEO_BITRATE" ]]; then
+            echo -e "${GREEN}Converting video: $(basename "$INPUT_FILE") -> $OUTPUT_FILE [Video: $FINAL_VIDEO_BITRATE, Audio: $AUDIO_INFO]${NC}"
+            "$FFMPEG_BIN" -y -i "$INPUT_FILE" -c:v wmv2 -b:v "$FINAL_VIDEO_BITRATE" -c:a wmav2 -b:a "$FINAL_AUDIO_BITRATE" "$OUTPUT_FILE" -loglevel error
+        else
+            echo -e "${GREEN}Converting video: $(basename "$INPUT_FILE") -> $OUTPUT_FILE [Video: auto, Audio: $AUDIO_INFO]${NC}"
+            "$FFMPEG_BIN" -y -i "$INPUT_FILE" -c:v wmv2 -q:v 4 -c:a wmav2 -b:a "$FINAL_AUDIO_BITRATE" "$OUTPUT_FILE" -loglevel error
+        fi
         ;;
     wmv)
-        echo -e "${GREEN}Converting video: $(basename "$INPUT_FILE") -> $OUTPUT_FILE${NC}"
-        "$FFMPEG_BIN" -y -i "$INPUT_FILE" -c:v libx264 -crf 23 -c:a aac -b:a 192k "$OUTPUT_FILE" -loglevel error
+        if [[ -n "$FINAL_VIDEO_BITRATE" ]]; then
+            echo -e "${GREEN}Converting video: $(basename "$INPUT_FILE") -> $OUTPUT_FILE [Video: $FINAL_VIDEO_BITRATE, Audio: $AUDIO_INFO]${NC}"
+            "$FFMPEG_BIN" -y -i "$INPUT_FILE" -c:v libx264 -b:v "$FINAL_VIDEO_BITRATE" -c:a aac -b:a "$FINAL_AUDIO_BITRATE" "$OUTPUT_FILE" -loglevel error
+        else
+            echo -e "${GREEN}Converting video: $(basename "$INPUT_FILE") -> $OUTPUT_FILE [Video: auto, Audio: $AUDIO_INFO]${NC}"
+            "$FFMPEG_BIN" -y -i "$INPUT_FILE" -c:v libx264 -crf 23 -c:a aac -b:a "$FINAL_AUDIO_BITRATE" "$OUTPUT_FILE" -loglevel error
+        fi
         ;;
     *)
         echo -e "${RED}Error: Unsupported format '.$EXT_LOWER'${NC}" >&2
@@ -123,7 +148,6 @@ case "$EXT_LOWER" in
         ;;
 esac
 
-# 5. Проверяем результат
 if [[ $? -eq 0 ]]; then
     echo -e "${YELLOW}Done!${NC}"
 else
