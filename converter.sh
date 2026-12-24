@@ -1,38 +1,37 @@
 #!/usr/bin/env bash
 
-# Цвета для красивого вывода в терминал
+# Цвета для терминала
 CYAN='\033[0;36m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 RED='\033[0;31m'
-NC='\033[0m' # Сброс цвета
+NC='\033[0m'
 
 show_help() {
     echo "Usage: converter <input_file> [-o <output_file>]"
     echo ""
-    echo "Simple CLI wrapper around FFmpeg to convert MP3/MP4 into WMA/WMV."
+    echo "Bidirectional CLI wrapper around FFmpeg to convert MP3/MP4 <-> WMA/WMV."
     echo "  -o <file>   Optional output file path."
     echo "  -h, --help  Show this help message."
 }
 
-# Проверка флага справки до парсинга
 if [[ "$1" == "-h" || "$1" == "--help" || -z "$1" ]]; then
     show_help
     exit 0
 fi
 
-# 1. Проверяем, установлен ли FFmpeg
+# 1. Проверяем наличие FFmpeg
 if ! command -v ffmpeg &> /dev/null; then
-    echo -e "${RED}Error: FFmpeg not found! Install it via apt, brew, or pacman.${NC}" >&2
+    echo -e "${RED}Error: FFmpeg not found! Install it via apt, brew, or pkg.${NC}" >&2
     exit 1
 fi
 
 INPUT_FILE="$1"
-shift # Сдвигаем аргументы, чтобы getopts разобрал оставшиеся флаги (например, -o)
+shift
 
 OUTPUT_FILE=""
 
-# Разбираем флаг -o (аналог блока param в PowerShell)
+# Разбираем флаг -o
 while getopts ":o:" opt; do
     case $opt in
         o) OUTPUT_FILE="$OPTARG" ;;
@@ -41,42 +40,56 @@ while getopts ":o:" opt; do
     esac
 done
 
-# 2. Проверяем существование входного файла
+# 2. Проверяем входной файл
 if [[ ! -f "$INPUT_FILE" ]]; then
     echo -e "${RED}Error: File '$INPUT_FILE' not found!${NC}" >&2
     exit 1
 fi
 
-# Извлекаем имя без расширения и само расширение в нижнем регистре
 BASENAME="${INPUT_FILE%.*}"
 EXT="${INPUT_FILE##*.}"
-EXT_LOWER="${EXT,,}"
+# Переводим в нижний регистр способом, который работает и в Linux, и в macOS/FreeBSD
+EXT_LOWER=$(echo "$EXT" | tr '[:upper:]' '[:lower:]')
 
-# 3. Определяем выходной файл, если не задан через -o
+# 3. Определяем выходной файл, если -o не указан
 if [[ -z "$OUTPUT_FILE" ]]; then
     case "$EXT_LOWER" in
         mp3) OUTPUT_FILE="${BASENAME}.wma" ;;
+        wma) OUTPUT_FILE="${BASENAME}.mp3" ;;
         mp4) OUTPUT_FILE="${BASENAME}.wmv" ;;
+        wmv) OUTPUT_FILE="${BASENAME}.mp4" ;;
         *)
-            echo -e "${RED}Error: Unsupported format '.$EXT_LOWER'. Expected .mp3 or .mp4${NC}" >&2
+            echo -e "${RED}Error: Unsupported format '.$EXT_LOWER'. Expected .mp3, .wma, .mp4, or .wmv${NC}" >&2
             exit 1
             ;;
     esac
 fi
 
-# 4. Запускаем конвертацию
-if [[ "$EXT_LOWER" == "mp3" ]]; then
-    echo -e "${CYAN}Converting audio: $(basename "$INPUT_FILE") -> $OUTPUT_FILE${NC}"
-    ffmpeg -y -i "$INPUT_FILE" -c:a wmav2 -b:a 192k "$OUTPUT_FILE" -loglevel error
-elif [[ "$EXT_LOWER" == "mp4" ]]; then
-    echo -e "${GREEN}Converting video: $(basename "$INPUT_FILE") -> $OUTPUT_FILE${NC}"
-    ffmpeg -y -i "$INPUT_FILE" -c:v wmv2 -q:v 4 -c:a wmav2 -b:a 192k "$OUTPUT_FILE" -loglevel error
-else
-    echo -e "${RED}Error: Unsupported format '.$EXT_LOWER'${NC}" >&2
-    exit 1
-fi
+# 4. Запускаем двустороннюю конвертацию
+case "$EXT_LOWER" in
+    mp3)
+        echo -e "${CYAN}Converting audio: $(basename "$INPUT_FILE") -> $OUTPUT_FILE${NC}"
+        ffmpeg -y -i "$INPUT_FILE" -c:a wmav2 -b:a 192k "$OUTPUT_FILE" -loglevel error
+        ;;
+    wma)
+        echo -e "${CYAN}Converting audio: $(basename "$INPUT_FILE") -> $OUTPUT_FILE${NC}"
+        ffmpeg -y -i "$INPUT_FILE" -c:a libmp3lame -b:a 192k "$OUTPUT_FILE" -loglevel error
+        ;;
+    mp4)
+        echo -e "${GREEN}Converting video: $(basename "$INPUT_FILE") -> $OUTPUT_FILE${NC}"
+        ffmpeg -y -i "$INPUT_FILE" -c:v wmv2 -q:v 4 -c:a wmav2 -b:a 192k "$OUTPUT_FILE" -loglevel error
+        ;;
+    wmv)
+        echo -e "${GREEN}Converting video: $(basename "$INPUT_FILE") -> $OUTPUT_FILE${NC}"
+        ffmpeg -y -i "$INPUT_FILE" -c:v libx264 -crf 23 -c:a aac -b:a 192k "$OUTPUT_FILE" -loglevel error
+        ;;
+    *)
+        echo -e "${RED}Error: Unsupported format '.$EXT_LOWER'${NC}" >&2
+        exit 1
+        ;;
+esac
 
-# 5. Проверяем код возврата ($? — аналог $LASTEXITCODE)
+# 5. Проверяем результат
 if [[ $? -eq 0 ]]; then
     echo -e "${YELLOW}Done!${NC}"
 else
