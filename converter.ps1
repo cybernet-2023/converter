@@ -3,7 +3,7 @@
     Bidirectional CLI wrapper around FFmpeg to convert MP3/MP4 <-> WMA/WMV.
 .DESCRIPTION
     Converts .mp3 <-> .wma and .mp4 <-> .wmv using FFmpeg.
-    Designed to be placed in a directory included in the system PATH.
+    Supports portable ffmpeg.exe next to the script, system PATH, or auto-install via winget.
 .PARAMETER InputFile
     Path to the source .mp3, .wma, .mp4, or .wmv file.
 .PARAMETER OutputFile
@@ -24,15 +24,43 @@ param (
     [string]$OutputFile
 )
 
-$FfmpegPath = "ffmpeg"
-
-# 1. Проверяем наличие FFmpeg
-if (-not (Get-Command $FfmpegPath -ErrorAction SilentlyContinue)) {
-    Write-Error "FFmpeg not found! Please install it (e.g., 'winget install Gyan.FFmpeg') and ensure it is in your PATH."
-    exit 1
+# 1. Ищем FFmpeg: сначала рядом со скриптом (portable-режим), затем в системе
+$LocalFfmpeg = Join-Path -Path $PSScriptRoot -ChildPath "ffmpeg.exe"
+if (Test-Path -Path $LocalFfmpeg) {
+    $FfmpegPath = $LocalFfmpeg
+} else {
+    $FfmpegPath = "ffmpeg"
 }
 
-# 2. Получаем полный путь к входному файлу
+# 2. Если FFmpeg не найден нигде — предлагаем автоустановку через winget
+if (-not (Get-Command $FfmpegPath -ErrorAction SilentlyContinue)) {
+    Write-Warning "FFmpeg is not installed or not found in PATH."
+    $Choice = Read-Host "Do you want to install FFmpeg automatically via winget now? [Y/N]"
+    
+    if ($Choice -match '^[Yy]') {
+        if (Get-Command "winget" -ErrorAction SilentlyContinue) {
+            Write-Host "Installing FFmpeg via winget... Please wait." -ForegroundColor Cyan
+            winget install -e --id Gyan.FFmpeg --accept-source-agreements --accept-package-agreements
+            
+            # Обновляем PATH в текущем окне терминала
+            $env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path","User")
+            
+            if (-not (Get-Command $FfmpegPath -ErrorAction SilentlyContinue)) {
+                Write-Error "FFmpeg was installed, but you need to restart your terminal to apply PATH changes."
+                exit 1
+            }
+            Write-Host "FFmpeg installed successfully! Continuing..." -ForegroundColor Green
+        } else {
+            Write-Error "winget not found! Please download FFmpeg manually from https://ffmpeg.org or place ffmpeg.exe next to this script."
+            exit 1
+        }
+    } else {
+        Write-Host "Aborted. FFmpeg is required to run this script." -ForegroundColor Red
+        exit 1
+    }
+}
+
+# 3. Получаем полный путь к входному файлу
 $ResolvedInput = Resolve-Path -Path $InputFile -ErrorAction SilentlyContinue
 if (-not $ResolvedInput) {
     Write-Error "File '$InputFile' not found!"
@@ -42,7 +70,7 @@ if (-not $ResolvedInput) {
 $FileInfo = Get-Item -Path $ResolvedInput.Path
 $Ext = $FileInfo.Extension.ToLower()
 
-# 3. Определяем имя и расширение выходного файла
+# 4. Определяем имя и расширение выходного файла
 if ([string]::IsNullOrWhiteSpace($OutputFile)) {
     $TargetExt = switch ($Ext) {
         ".mp3" { ".wma" }
@@ -61,7 +89,7 @@ if ([string]::IsNullOrWhiteSpace($OutputFile)) {
     }
 }
 
-# 4. Запускаем конвертацию в нужную сторону
+# 5. Запускаем двустороннюю конвертацию
 switch ($Ext) {
     ".mp3" {
         Write-Host "Converting audio: $($FileInfo.Name) -> $OutputFile" -ForegroundColor Cyan
@@ -85,7 +113,7 @@ switch ($Ext) {
     }
 }
 
-# 5. Проверяем результат
+# 6. Проверяем результат
 if ($LASTEXITCODE -eq 0) {
     Write-Host "Done!" -ForegroundColor Yellow
 } else {
