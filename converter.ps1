@@ -1,17 +1,19 @@
 ﻿<#
 .SYNOPSIS
-    Simple CLI wrapper around FFmpeg to convert MP3/MP4 into WMA/WMV.
+    Bidirectional CLI wrapper around FFmpeg to convert MP3/MP4 <-> WMA/WMV.
 .DESCRIPTION
-    Converts .mp3 files to .wma and .mp4 files to .wmv using FFmpeg.
+    Converts .mp3 <-> .wma and .mp4 <-> .wmv using FFmpeg.
     Designed to be placed in a directory included in the system PATH.
 .PARAMETER InputFile
-    Path to the source .mp3 or .mp4 file.
+    Path to the source .mp3, .wma, .mp4, or .wmv file.
 .PARAMETER OutputFile
-    Optional output file path. Defaults to the same name and directory with .wma/.wmv extension.
+    Optional output file path. Defaults to the opposite format in the same directory.
 .EXAMPLE
     converter video.mp4 -o video.wmv
 .EXAMPLE
-    converter audio.mp3
+    converter video.wmv
+.EXAMPLE
+    converter audio.wma -o audio.mp3
 #>
 param (
     [Parameter(Mandatory = $true, Position = 0)]
@@ -24,7 +26,7 @@ param (
 
 $FfmpegPath = "ffmpeg"
 
-# 1. Проверяем, установлен ли FFmpeg в системе
+# 1. Проверяем наличие FFmpeg
 if (-not (Get-Command $FfmpegPath -ErrorAction SilentlyContinue)) {
     Write-Error "FFmpeg not found! Please install it (e.g., 'winget install Gyan.FFmpeg') and ensure it is in your PATH."
     exit 1
@@ -40,13 +42,15 @@ if (-not $ResolvedInput) {
 $FileInfo = Get-Item -Path $ResolvedInput.Path
 $Ext = $FileInfo.Extension.ToLower()
 
-# 3. Определяем имя и путь выходного файла
+# 3. Определяем имя и расширение выходного файла
 if ([string]::IsNullOrWhiteSpace($OutputFile)) {
     $TargetExt = switch ($Ext) {
         ".mp3" { ".wma" }
+        ".wma" { ".mp3" }
         ".mp4" { ".wmv" }
+        ".wmv" { ".mp4" }
         default { 
-            Write-Error "Unsupported format: $Ext. Expected .mp3 or .mp4"
+            Write-Error "Unsupported format: $Ext. Expected .mp3, .wma, .mp4, or .wmv"
             exit 1
         }
     }
@@ -57,18 +61,28 @@ if ([string]::IsNullOrWhiteSpace($OutputFile)) {
     }
 }
 
-# 4. Запускаем конвертацию
-if ($Ext -eq ".mp3") {
-    Write-Host "Converting audio: $($FileInfo.Name) -> $OutputFile" -ForegroundColor Cyan
-    & $FfmpegPath -y -i "$($FileInfo.FullName)" -c:a wmav2 -b:a 192k "$OutputFile" -loglevel error
-}
-elseif ($Ext -eq ".mp4") {
-    Write-Host "Converting video: $($FileInfo.Name) -> $OutputFile" -ForegroundColor Green
-    & $FfmpegPath -y -i "$($FileInfo.FullName)" -c:v wmv2 -q:v 4 -c:a wmav2 -b:a 192k "$OutputFile" -loglevel error
-}
-else {
-    Write-Error "Unsupported format: $Ext"
-    exit 1
+# 4. Запускаем конвертацию в нужную сторону
+switch ($Ext) {
+    ".mp3" {
+        Write-Host "Converting audio: $($FileInfo.Name) -> $OutputFile" -ForegroundColor Cyan
+        & $FfmpegPath -y -i "$($FileInfo.FullName)" -c:a wmav2 -b:a 192k "$OutputFile" -loglevel error
+    }
+    ".wma" {
+        Write-Host "Converting audio: $($FileInfo.Name) -> $OutputFile" -ForegroundColor Cyan
+        & $FfmpegPath -y -i "$($FileInfo.FullName)" -c:a libmp3lame -b:a 192k "$OutputFile" -loglevel error
+    }
+    ".mp4" {
+        Write-Host "Converting video: $($FileInfo.Name) -> $OutputFile" -ForegroundColor Green
+        & $FfmpegPath -y -i "$($FileInfo.FullName)" -c:v wmv2 -q:v 4 -c:a wmav2 -b:a 192k "$OutputFile" -loglevel error
+    }
+    ".wmv" {
+        Write-Host "Converting video: $($FileInfo.Name) -> $OutputFile" -ForegroundColor Green
+        & $FfmpegPath -y -i "$($FileInfo.FullName)" -c:v libx264 -crf 23 -c:a aac -b:a 192k "$OutputFile" -loglevel error
+    }
+    default {
+        Write-Error "Unsupported format: $Ext"
+        exit 1
+    }
 }
 
 # 5. Проверяем результат
